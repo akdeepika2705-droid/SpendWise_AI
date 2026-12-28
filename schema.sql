@@ -1,0 +1,16 @@
+CREATE DATABASE IF NOT EXISTS spendwise_ai;
+USE spendwise_ai;
+
+CREATE TABLE IF NOT EXISTS users (
+    user_id INT AUTO_INCREMENT PRIMARY KEY,
+    full_name VARCHAR(120) NOT NULL,
+    email VARCHAR(150) NOT NULL UNIQUE,
+    password_hash VARCHAR(255) NOT NULL,
+    monthly_income DECIMAL(12, 2) DEFAULT NULL,
+    monthly_savings_goal DECIMAL(12, 2) DEFAULT 5000.00,
+    preferred_language VARCHAR(50) NOT NULL DEFAULT 'English',
+    reset_token VARCHAR(255) DEFAULT NULL,
+    reset_token_expiry DATETIME DEFAULT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+);

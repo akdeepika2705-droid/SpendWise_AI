@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}Login | SpendWise AI{% endblock %}
+
+{% block content %}
+<div class="sw-auth-shell">
+  <div class="row g-4 align-items-stretch justify-content-center w-100" style="max-width: 980px;">
+    <!-- Pastel Showcase Card -->
+    <div class="col-lg-6 d-none d-lg-flex">
+      <div class="sw-auth-showcase p-5 d-flex flex-column justify-content-between w-100">
+        <div>
+          <div class="d-flex align-items-center gap-2 mb-5">
+            <span class="sw-brand-mark">SW</span>
+            <span class="sw-display fw-bold fs-5">SpendWise AI</span>
+          </div>
+          <div class="sw-auth-eyebrow mb-2">Gamified Personal Finance</div>
+          <h1 class="fw-bold mb-3" style="font-size: 2.3rem; line-height: 1.12;">
+            Make saving feel<br />effortless &amp; fun.
+          </h1>
+          <p class="text-muted mb-4" style="font-size: 0.95rem; line-height: 1.6;">
+            Track spending, scan receipts, get AI forecasts, unlock savings badges, and build daily habits powered by Sarvam AI.
+          </p>
+        </div>
+
+        <div>
+          <div class="d-flex flex-wrap gap-2 mb-4">
+            <span class="sw-auth-pill"><i class="bi bi-stars" style="color: #B96AE6;"></i> AI Forecast</span>
+            <span class="sw-auth-pill"><i class="bi bi-trophy-fill" style="color: #D49B1A;"></i> Savings Levels</span>
+            <span class="sw-auth-pill"><i class="bi bi-receipt" style="color: #4A7DE8;"></i> Receipt Scanner</span>
+            <span class="sw-auth-pill"><i class="bi bi-alarm-fill" style="color: #47A828;"></i> Daily Challenge</span>
+          </div>
+          <div class="p-3 rounded-4 bg-white border d-flex align-items-center justify-content-between shadow-sm">
+            <div>
+              <div class="small text-muted">Daily Savings Challenge</div>
+              <div class="fw-bold fs-5 tabular-nums">+₹50 every day</div>
+            </div>
+            <span class="badge rounded-pill px-3 py-2" style="background: #ECF8E5; color: #2E7B16; font-weight: 700;">
+              <i class="bi bi-graph-up-arrow me-1"></i>Streak Ready
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Sign-in Card -->
+    <div class="col-md-8 col-lg-5 d-flex align-items-center">
+      <div class="card auth-card border-0 w-100">
+        <div class="card-body p-4 p-sm-5">
+          <div class="d-flex align-items-center justify-content-center gap-2 mb-4 d-lg-none">
+            <span class="sw-brand-mark">SW</span>
+            <span class="sw-display fw-bold fs-5">SpendWise AI</span>
+          </div>
+
+          <div class="mb-4">
+            <div class="sw-auth-eyebrow mb-1">Welcome Back</div>
+            <h3 class="fw-bold sw-auth-brand mb-1 fs-2">Hey there 👋</h3>
+            <p class="text-muted small mb-0">Sign in to continue your SpendWise AI journey</p>
+          </div>
+
+          <form id="loginForm" method="POST" action="{{ url_for('login') }}">
+            <div class="mb-3">
+              <label for="login_email" class="form-label">Email Address</label>
+              <input
+                type="email"
+                class="form-control"
+                id="login_email"
+                name="email"
+                value="{{ email }}"
+                placeholder="you@example.com"
+                required
+              />
+            </div>
+
+            <div class="mb-3">
+              <label for="login_password" class="form-label">Password</label>
+              <div class="input-group">
+                <input
+                  type="password"
+                  class="form-control"
+                  id="login_password"
+                  name="password"
+                  placeholder="Enter your password"
+                  required
+                />
+                <button class="btn btn-outline-secondary toggle-password sw-input-group-btn" type="button" data-target="login_password" aria-label="Toggle password visibility">
+                  <i class="bi bi-eye"></i>
+                </button>
+              </div>
+            </div>
+
+            <div class="d-flex justify-content-between align-items-center mb-4">
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="remember_me" name="remember_me" />
+                <label class="form-check-label small text-muted" for="remember_me">Remember me</label>
+              </div>
+              <a href="{{ url_for('forgot_password') }}" class="small text-decoration-none sw-auth-link">Forgot password?</a>
+            </div>
+
+            <button type="submit" class="btn btn-dark w-100 py-2">
+              Sign In <i class="bi bi-arrow-right ms-1"></i>
+            </button>
+          </form>
+
+          <p class="text-center small text-muted mt-4 mb-0">
+            Don't have an account?
+            <a href="{{ url_for('register') }}" class="text-decoration-none sw-auth-link">Create one</a>
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

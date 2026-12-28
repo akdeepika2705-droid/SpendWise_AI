@@ -1,0 +1,30 @@
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+
+# SQLite database & user data (never commit live user records)
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+spendwise_ai.db
+
+# Uploaded user files
+uploads/*
+!uploads/.gitkeep
+
+# Python & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# OS / Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

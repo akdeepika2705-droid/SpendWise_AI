@@ -1,0 +1,34 @@
+# Render Blueprint for SpendWise AI — Free Tier ($0)
+# NOTE: Render Free web services use an ephemeral filesystem (SQLite resets on
+# redeploy/restart) and spin down after ~15 minutes of inactivity.
+services:
+  - type: web
+    name: spendwise-ai
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.10.11
+      - key: SECRET_KEY
+        generateValue: true
+      - key: SESSION_COOKIE_SECURE
+        value: "true"
+      - key: FLASK_DEBUG
+        value: "0"
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: SARVAM_PRISM_URL
+        value: https://api.sarvam.ai/v1/chat/completions
+      - key: SARVAM_PRISM_MODEL
+        value: sarvam-105b
+      - key: SARVAM_PRISM_ENABLED
+        value: "true"
+      - key: SARVAM_VISION_ENABLED
+        value: "true"
+      - key: SARVAM_VISION_MODEL
+        value: sarvam-vision
+      - key: SARVAM_VISION_TIMEOUT_SEC
+        value: "25"
