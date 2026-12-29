@@ -121,31 +121,59 @@ def _extract_json_object(text: str) -> dict | None:
     return None
 
 
-def _fallback_evaluation(item_name: str, price: float, ctx: dict) -> dict:
+def _fallback_evaluation(
+    item_name: str,
+    price: float,
+    ctx: dict,
+    *,
+    watchlist_item: dict | None = None,
+    goals_summary: dict | None = None,
+) -> dict:
     avail = ctx["available_budget"]
     goal = ctx["savings_goal"]
+    goals_remaining = float((goals_summary or {}).get("total_remaining") or 0.0)
+    active_goals = int((goals_summary or {}).get("active_count") or 0)
+    target_note = ""
+    if watchlist_item and watchlist_item.get("target_reached"):
+        target_note = (
+            f" Even though {item_name} hit your target price of ₹{watchlist_item['target_price']:,.0f}, "
+        )
+    elif watchlist_item and watchlist_item.get("target_price"):
+        target_note = (
+            f" {item_name} is still ₹{max(0.0, price - watchlist_item['target_price']):,.0f} above "
+            f"your ₹{watchlist_item['target_price']:,.0f} watchlist target. "
+        )
+
+    goals_note = (
+        f" You also have {active_goals} active savings goal(s) needing ₹{goals_remaining:,.0f} more."
+        if active_goals > 0 and goals_remaining > 0
+        else ""
+    )
 
     if avail <= 0 or price > avail * 1.25:
         probs = _normalize_probs(28, 7, 65)
         rec = "Avoid"
         reason = (
+            f"{target_note.strip() + ' ' if target_note else ''}"
             f"₹{price:,.0f} exceeds your remaining buffer (₹{avail:,.0f}) after protecting "
-            f"your ₹{goal:,.0f} monthly savings goal."
-        )
-    elif price > avail * 0.5:
+            f"your ₹{goal:,.0f} monthly savings goal.{goals_note}"
+        ).strip()
+    elif price > avail * 0.5 or (watchlist_item and not watchlist_item.get("target_reached")):
         probs = _normalize_probs(76, 12, 12)
         rec = "Wait"
         reason = (
-            f"₹{price:,.0f} uses over half of your remaining ₹{avail:,.0f} budget. "
-            f"Waiting 7 days helps verify if {item_name} is necessary."
-        )
+            f"{target_note.strip() + ' ' if target_note else ''}"
+            f"₹{price:,.0f} uses a significant share of your remaining ₹{avail:,.0f} buffer. "
+            f"Waiting helps protect your ₹{goal:,.0f} savings goal.{goals_note}"
+        ).strip()
     else:
         probs = _normalize_probs(25, 62, 13)
         rec = "Buy now"
         reason = (
+            f"{target_note.strip() + ' ' if target_note else ''}"
             f"₹{price:,.0f} fits comfortably inside your ₹{avail:,.0f} remaining budget "
-            f"without jeopardizing your ₹{goal:,.0f} savings goal."
-        )
+            f"without jeopardizing your ₹{goal:,.0f} savings goal.{goals_note}"
+        ).strip()
 
     return {
         "probabilities": probs,
@@ -155,19 +183,30 @@ def _fallback_evaluation(item_name: str, price: float, ctx: dict) -> dict:
     }
 
 
-def evaluate_purchase_with_prism(item_name: str, price: float, ctx: dict) -> dict:
+def evaluate_purchase_with_prism(
+    item_name: str,
+    price: float,
+    ctx: dict,
+    *,
+    watchlist_item: dict | None = None,
+    goals_summary: dict | None = None,
+) -> dict:
     api_key = os.getenv("SARVAM_API_KEY", "").strip()
     url = os.getenv("SARVAM_PRISM_URL", "https://api.sarvam.ai/v1/chat/completions").strip()
     model = os.getenv("SARVAM_PRISM_MODEL", "sarvam-105b").strip()
 
     if not api_key:
         print("[Sarvam Prism] Missing SARVAM_API_KEY; using local fallback.")
-        return _fallback_evaluation(item_name, price, ctx)
+        return _fallback_evaluation(
+            item_name, price, ctx, watchlist_item=watchlist_item, goals_summary=goals_summary
+        )
 
     system_prompt = (
         "Return ONLY valid JSON with no markdown or extra text: "
         '{"wait":0-100,"buy_now":0-100,"avoid":0-100,'
-        '"recommendation":"Wait|Buy now|Avoid","reasoning":"1 short sentence"}'
+        '"recommendation":"Wait|Buy now|Avoid","reasoning":"1 short sentence"}. '
+        "IMPORTANT: Reaching a watchlist target price does NOT automatically make a purchase affordable; "
+        "always weigh available_budget, savings_goal, and active_goals_remaining."
     )
     compact_ctx = {
         "income": ctx.get("monthly_income"),
@@ -176,6 +215,16 @@ def evaluate_purchase_with_prism(item_name: str, price: float, ctx: dict) -> dic
         "savings_goal": ctx.get("savings_goal"),
         "available_budget": ctx.get("available_budget"),
     }
+    if goals_summary and goals_summary.get("active_count", 0) > 0:
+        compact_ctx["active_goals_count"] = goals_summary["active_count"]
+        compact_ctx["active_goals_remaining"] = goals_summary["total_remaining"]
+    if watchlist_item:
+        compact_ctx["watchlist"] = {
+            "target_price": watchlist_item.get("target_price"),
+            "original_price": watchlist_item.get("original_price"),
+            "target_reached": bool(watchlist_item.get("target_reached")),
+            "platform": watchlist_item.get("platform"),
+        }
     user_prompt = (
         f"Item: {item_name}, Price: INR {price}, Context: {json.dumps(compact_ctx)}"
     )
@@ -234,4 +283,6 @@ def evaluate_purchase_with_prism(item_name: str, price: float, ctx: dict) -> dic
         }
     except Exception as err:
         print(f"[Sarvam Prism fallback] {type(err).__name__}: {err}")
-        return _fallback_evaluation(item_name, price, ctx)
+        return _fallback_evaluation(
+            item_name, price, ctx, watchlist_item=watchlist_item, goals_summary=goals_summary
+        )

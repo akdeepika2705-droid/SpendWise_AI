@@ -86,6 +86,12 @@
       what: "Builds a daily saving habit by increasing your suggested amount each day (e.g., ₹50 + ₹50/day) with browser alarms.",
       how: "Set reminder time, starting amount, daily increment, and optional linked goal. Enable browser notifications and click Test Alarm to verify.",
       result: "Records at most one saved deposit per day, updates your streak, and confirms before resetting progress."
+    },
+    "watchlist": {
+      title: "Price Drop Watchlist",
+      what: "Tracks products you want to buy, compares current vs. target prices, logs price history, and alerts you on verified drops.",
+      how: "Add a product URL, current price, and target price. Update prices manually (or via a configured API provider), view charts, and send items to Before You Buy.",
+      result: "Watchlist prices never reduce your Cash Balance or expenses. Reaching a target price still requires checking affordability against your buffer and goals."
     }
   };
 

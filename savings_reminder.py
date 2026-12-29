@@ -1,4 +1,5 @@
 import datetime as dt
+import math
 import re
 import sqlite3
 
@@ -55,6 +56,8 @@ def validate_amount(raw_value, field_name: str, allow_zero: bool = False) -> flo
         val = float(raw_value)
     except (TypeError, ValueError):
         raise ValueError(f"{field_name} must be a valid number.")
+    if not math.isfinite(val):
+        raise ValueError(f"{field_name} must be a finite number.")
     if allow_zero:
         if val < 0:
             raise ValueError(f"{field_name} cannot be negative.")

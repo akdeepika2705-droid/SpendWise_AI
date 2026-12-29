@@ -1,6 +1,7 @@
 import calendar
 import datetime as dt
 import json
+import math
 import os
 import re
 import secrets
@@ -32,6 +33,18 @@ from goal_planner import (
     update_savings_goal,
 )
 from prism_evaluator import compute_financial_context, evaluate_purchase_with_prism
+from price_watchlist import (
+    add_watchlist_item,
+    delete_watchlist_item,
+    fetch_price_from_provider,
+    get_item_history,
+    get_watchlist_item,
+    init_watchlist_tables,
+    list_watchlist_data,
+    mark_notifications_read,
+    record_price_update,
+    update_watchlist_item,
+)
 from sarvam_translator import (
     SUPPORTED_LANGUAGE_LABELS,
     translate_fields,
@@ -123,6 +136,38 @@ def _bootstrap_db_before_request():
     if request.endpoint == "static":
         return
     ensure_db_initialized()
+
+
+@app.after_request
+def _set_security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    return response
+
+
+@app.errorhandler(413)
+def _handle_payload_too_large(_err):
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "Uploaded file exceeds the 16 MB limit."}), 413
+    flash("Uploaded file exceeds the 16 MB limit.", "danger")
+    return redirect(url_for("dashboard"))
+
+
+@app.errorhandler(404)
+def _handle_not_found(_err):
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "API endpoint not found."}), 404
+    return ("Page not found", 404)
+
+
+@app.errorhandler(500)
+def _handle_internal_error(err):
+    print(f"[SpendWise 500] {type(err).__name__}: {err}")
+    if request.path.startswith("/api/"):
+        return jsonify({"error": "An unexpected server error occurred. Please try again."}), 500
+    flash("An unexpected error occurred. Please try again.", "danger")
+    return redirect(url_for("login"))
 
 
 def init_db():
@@ -218,6 +263,7 @@ def init_db():
         )
         init_savings_reminder_table(conn)
         init_savings_goals_table(conn)
+        init_watchlist_tables(conn)
         conn.commit()
 
 
@@ -360,8 +406,8 @@ def register():
         if monthly_income_raw:
             try:
                 monthly_income = float(monthly_income_raw)
-                if monthly_income < 0:
-                    errors.append("Monthly income cannot be negative.")
+                if not math.isfinite(monthly_income) or monthly_income < 0 or monthly_income > 100_000_000:
+                    errors.append("Monthly income must be a valid non-negative number.")
             except ValueError:
                 errors.append("Monthly income must be a valid number.")
 
@@ -369,8 +415,8 @@ def register():
         if savings_goal_raw:
             try:
                 monthly_savings_goal = float(savings_goal_raw)
-                if monthly_savings_goal < 0:
-                    errors.append("Monthly savings goal cannot be negative.")
+                if not math.isfinite(monthly_savings_goal) or monthly_savings_goal < 0 or monthly_savings_goal > 100_000_000:
+                    errors.append("Monthly savings goal must be a valid non-negative number.")
             except ValueError:
                 errors.append("Monthly savings goal must be a valid number.")
 
@@ -407,7 +453,8 @@ def register():
             flash("An account with this email already exists.", "danger")
             return render_template("register.html", form_data=request.form)
         except sqlite3.Error as err:
-            flash(f"Database error: {err}", "danger")
+            print(f"[Auth DB Error] {type(err).__name__}: {err}")
+            flash("A database error occurred. Please try again.", "danger")
             return render_template("register.html", form_data=request.form)
 
     return render_template("register.html", form_data={})
@@ -457,7 +504,8 @@ def login():
             return render_template("login.html", email=email)
 
         except sqlite3.Error as err:
-            flash(f"Database error: {err}", "danger")
+            print(f"[Auth DB Error] {type(err).__name__}: {err}")
+            flash("A database error occurred. Please try again.", "danger")
             return render_template("login.html", email=email)
 
     return render_template("login.html", email="")
@@ -493,7 +541,8 @@ def forgot_password():
             )
             return redirect(url_for("login"))
         except sqlite3.Error as err:
-            flash(f"Database error: {err}", "danger")
+            print(f"[Auth DB Error] {type(err).__name__}: {err}")
+            flash("A database error occurred. Please try again.", "danger")
 
     return render_template("forgot_password.html")
 
@@ -593,6 +642,7 @@ def dashboard():
         onboarding_completed = (
             bool(onboarding_row["onboarding_completed"]) if onboarding_row else True
         )
+        watchlist_data = list_watchlist_data(conn, session["user_id"])
 
     dashboard_insight = _build_dashboard_insight(ctx, lang)
     gamification_stats = {
@@ -639,6 +689,7 @@ def dashboard():
         gamification_stats=gamification_stats,
         onboarding_completed=onboarding_completed,
         show_onboarding=not onboarding_completed,
+        watchlist_data=watchlist_data,
     )
 
 
@@ -682,7 +733,7 @@ def quick_add_transaction():
 
     try:
         amount = float(amount_raw)
-        if not title or amount <= 0:
+        if not title or not math.isfinite(amount) or amount <= 0 or amount > 100_000_000:
             raise ValueError()
     except ValueError:
         flash("Enter a valid description and positive amount.", "danger")
@@ -746,7 +797,7 @@ def voice_expense_confirm():
     except (TypeError, ValueError):
         return jsonify({"error": "A valid positive amount is required before saving."}), 400
 
-    if not raw_title or amount <= 0:
+    if not raw_title or not math.isfinite(amount) or amount <= 0 or amount > 100_000_000:
         return jsonify({"error": "Description and a positive amount are required."}), 400
 
     if raw_type not in {"expense", "essential", "income"}:
@@ -805,7 +856,7 @@ def before_you_buy():
 
     try:
         price = float(price_raw)
-        if not item_name or price <= 0:
+        if not item_name or not math.isfinite(price) or price <= 0 or price > 100_000_000:
             return jsonify({"error": "Please enter a valid item name and price."}), 400
     except (TypeError, ValueError):
         return jsonify({"error": "Price must be a valid number."}), 400
@@ -813,7 +864,47 @@ def before_you_buy():
     with get_db_connection() as conn:
         ctx = compute_financial_context(conn, session["user_id"])
         lang = _current_user_language(conn, session["user_id"])
-        result = evaluate_purchase_with_prism(item_name, price, ctx)
+
+        watchlist_item = None
+        wl_id_raw = payload.get("watchlist_item_id")
+        if wl_id_raw not in (None, ""):
+            try:
+                watchlist_item = get_watchlist_item(conn, session["user_id"], int(wl_id_raw))
+            except (TypeError, ValueError):
+                watchlist_item = None
+        if watchlist_item is None:
+            wl_all = list_watchlist_data(conn, session["user_id"])["items"]
+            item_lower = item_name.lower()
+            for cand in wl_all:
+                if cand["product_name"].strip().lower() == item_lower:
+                    watchlist_item = cand
+                    break
+
+        active_goals = list_savings_goals(conn, session["user_id"], ctx)
+        goals_summary = {
+            "active_count": len(active_goals),
+            "total_remaining": round(
+                sum(
+                    max(
+                        0.0,
+                        float(
+                            (g.get("metrics") or {}).get("remaining_amount")
+                            or (float(g.get("target_amount") or 0.0) - float(g.get("saved_amount") or 0.0))
+                        ),
+                    )
+                    for g in active_goals
+                ),
+                2,
+            ),
+        }
+
+        result = evaluate_purchase_with_prism(
+            item_name,
+            price,
+            ctx,
+            watchlist_item=watchlist_item,
+            goals_summary=goals_summary,
+        )
 
         probs = result["probabilities"]
         conn.execute(
@@ -1028,8 +1119,9 @@ def savings_coach_route():
     with get_db_connection() as conn:
         ctx = compute_financial_context(conn, session["user_id"])
         lang = _current_user_language(conn, session["user_id"])
+        watchlist_items = list_watchlist_data(conn, session["user_id"])["items"]
 
-    coaching = generate_savings_coaching(ctx)
+    coaching = generate_savings_coaching(ctx, watchlist_items=watchlist_items)
 
     if lang != "English":
         coaching = translate_fields(coaching, ["message", "recurring_overlap_note"], lang)
@@ -1039,6 +1131,10 @@ def savings_coach_route():
                 "category_label": translate_text(str(rec.get("category") or ""), lang),
             }
             for rec in (coaching.get("recommendations") or [])
+        ]
+        coaching["watchlist_insights"] = [
+            translate_fields(ins, ["message"], lang)
+            for ins in (coaching.get("watchlist_insights") or [])
         ]
 
     return jsonify(
@@ -1211,7 +1307,7 @@ def buying_season_advisor_route():
     if current_price_raw is not None and str(current_price_raw).strip() != "":
         try:
             current_price = float(str(current_price_raw).replace(",", "").strip())
-            if current_price <= 0:
+            if not math.isfinite(current_price) or current_price <= 0 or current_price > 100_000_000:
                 return jsonify({"error": "Observed price must be greater than ₹0."}), 400
         except (TypeError, ValueError):
             return jsonify({"error": "Observed price must be a valid number."}), 400
@@ -1253,6 +1349,8 @@ def trip_finder_search_route():
     payload = request.get_json(silent=True) or request.form
     try:
         budget = float(str(payload.get("budget") or "").replace(",", "").strip())
+        if not math.isfinite(budget) or budget <= 0 or budget > 100_000_000:
+            return jsonify({"error": "Please enter a valid travel budget in INR."}), 400
     except (TypeError, ValueError):
         return jsonify({"error": "Please enter a valid travel budget in INR."}), 400
 
@@ -1452,7 +1550,7 @@ def set_monthly_savings_goal_route():
     except (TypeError, ValueError):
         return jsonify({"error": "Please enter a valid savings goal amount."}), 400
 
-    if goal_amount <= 0 or goal_amount > 50_000_000:
+    if not math.isfinite(goal_amount) or goal_amount <= 0 or goal_amount > 50_000_000:
         return jsonify({"error": "Monthly savings goal must be greater than ₹0."}), 400
 
     goal_amount = round(goal_amount, 2)
@@ -1477,6 +1575,139 @@ def set_monthly_savings_goal_route():
             "context": ctx,
         }
     )
+
+
+@app.route("/api/watchlist", methods=["GET"])
+@login_required
+def watchlist_list_route():
+    with get_db_connection() as conn:
+        data = list_watchlist_data(conn, session["user_id"])
+    return jsonify(data)
+
+
+@app.route("/api/watchlist", methods=["POST"])
+@login_required
+def watchlist_add_route():
+    payload = request.get_json(silent=True) or request.form
+    try:
+        with get_db_connection() as conn:
+            created = add_watchlist_item(conn, session["user_id"], payload)
+            data = list_watchlist_data(conn, session["user_id"])
+        return jsonify({**created, **data}), 201
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
+
+
+@app.route("/api/watchlist/<int:item_id>", methods=["PUT"])
+@login_required
+def watchlist_update_route(item_id: int):
+    payload = request.get_json(silent=True) or {}
+    try:
+        with get_db_connection() as conn:
+            updated = update_watchlist_item(conn, session["user_id"], item_id, payload)
+            if not updated:
+                return jsonify({"error": "Watchlist product not found."}), 404
+            data = list_watchlist_data(conn, session["user_id"])
+        return jsonify({**updated, **data})
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
+
+
+@app.route("/api/watchlist/<int:item_id>/price", methods=["POST"])
+@login_required
+def watchlist_price_update_route(item_id: int):
+    payload = request.get_json(silent=True) or request.form
+    try:
+        with get_db_connection() as conn:
+            updated = record_price_update(
+                conn,
+                session["user_id"],
+                item_id,
+                payload.get("price"),
+                source="manual",
+                note=str(payload.get("note") or ""),
+            )
+            if not updated:
+                return jsonify({"error": "Watchlist product not found."}), 404
+            data = list_watchlist_data(conn, session["user_id"])
+        return jsonify({**updated, **data})
+    except ValueError as err:
+        return jsonify({"error": str(err)}), 400
+
+
+@app.route("/api/watchlist/<int:item_id>/check", methods=["POST"])
+@login_required
+def watchlist_check_provider_route(item_id: int):
+    with get_db_connection() as conn:
+        item = get_watchlist_item(conn, session["user_id"], item_id)
+        if not item:
+            return jsonify({"error": "Watchlist product not found."}), 404
+
+        provider_result = fetch_price_from_provider(item)
+        if not provider_result.get("updated"):
+            data = list_watchlist_data(conn, session["user_id"])
+            return jsonify({"checked": False, "provider_result": provider_result, **data})
+
+        updated = record_price_update(
+            conn,
+            session["user_id"],
+            item_id,
+            provider_result["price"],
+            source="provider_api",
+            note=f"Checked via {provider_result.get('provider') or 'price API'}",
+            image_url=provider_result.get("image_url"),
+        )
+        data = list_watchlist_data(conn, session["user_id"])
+    return jsonify({"checked": True, "provider_result": provider_result, **updated, **data})
+
+
+@app.route("/api/watchlist/<int:item_id>/history", methods=["GET"])
+@login_required
+def watchlist_history_route(item_id: int):
+    with get_db_connection() as conn:
+        hist = get_item_history(conn, session["user_id"], item_id)
+        if not hist:
+            return jsonify({"error": "Watchlist product not found."}), 404
+    return jsonify(hist)
+
+
+@app.route("/api/watchlist/<int:item_id>", methods=["DELETE"])
+@login_required
+def watchlist_delete_route(item_id: int):
+    with get_db_connection() as conn:
+        deleted = delete_watchlist_item(conn, session["user_id"], item_id)
+        if not deleted:
+            return jsonify({"error": "Watchlist product not found."}), 404
+        data = list_watchlist_data(conn, session["user_id"])
+    return jsonify({"deleted": True, **data})
+
+
+@app.route("/api/watchlist/notifications", methods=["GET"])
+@login_required
+def watchlist_notifications_route():
+    with get_db_connection() as conn:
+        data = list_watchlist_data(conn, session["user_id"])
+    return jsonify(
+        {
+            "notifications": data["notifications"],
+            "unread_count": data["summary"]["unread_notifications"],
+        }
+    )
+
+
+@app.route("/api/watchlist/notifications/read", methods=["POST"])
+@login_required
+def watchlist_notifications_read_route():
+    payload = request.get_json(silent=True) or {}
+    notif_id = payload.get("notif_id")
+    try:
+        parsed_id = int(notif_id) if notif_id not in (None, "") else None
+    except (TypeError, ValueError):
+        return jsonify({"error": "Invalid notification ID."}), 400
+    with get_db_connection() as conn:
+        marked = mark_notifications_read(conn, session["user_id"], notif_id=parsed_id)
+        data = list_watchlist_data(conn, session["user_id"])
+    return jsonify({"marked_count": marked, **data})
 
 
 @app.route("/api/onboarding/complete", methods=["POST"])

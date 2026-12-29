@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import requests
 
@@ -73,7 +74,7 @@ def _deterministic_recommendations(ctx: dict, cat_caps: dict[str, float]) -> lis
     used_discretionary_budget = 0.0
 
     for cat_key, amount in ranked_cats:
-        if amount <= 0:
+        if not math.isfinite(amount) or amount <= 0:
             continue
         factor, priority = _feasibility_factor(cat_key)
         is_disc = cat_key in DISCRETIONARY_HINTS or cat_key not in ESSENTIAL_HINTS
@@ -86,9 +87,10 @@ def _deterministic_recommendations(ctx: dict, cat_caps: dict[str, float]) -> lis
         else:
             est = round(min(amount * 0.15, raw_est), 2)
 
-        if est < 50:
+        if not math.isfinite(est) or est < 50:
             continue
 
+        pct_cut = int(round((est / amount) * 100)) if (amount > 0 and math.isfinite(est / amount)) else 0
         display_cat = cat_key.title() if cat_key != "eating out" else "Eating out"
         recs.append(
             {
@@ -100,7 +102,7 @@ def _deterministic_recommendations(ctx: dict, cat_caps: dict[str, float]) -> lis
                 "action": f"Set a weekly cap on {display_cat} and pause non-essential add-ons.",
                 "reason": (
                     f"{display_cat} currently totals ₹{amount:,.0f} this month; a "
-                    f"~{int(round((est / amount) * 100))}% reduction is a realistic starting target."
+                    f"~{pct_cut}% reduction is a realistic starting target."
                 ),
             }
         )
@@ -203,13 +205,70 @@ def _validate_and_clamp_recommendations(
     return validated
 
 
-def generate_savings_coaching(ctx: dict) -> dict:
+def _build_watchlist_insights(watchlist_items: list[dict], ctx: dict) -> list[dict]:
+    if not watchlist_items:
+        return []
+    avail = max(0.0, float(ctx.get("available_budget") or 0.0))
+    savings_goal = max(0.0, float(ctx.get("savings_goal") or 0.0))
+    insights: list[dict] = []
+
+    for item in watchlist_items[:4]:
+        name = str(item.get("product_name") or "Tracked item").strip()
+        curr = float(item.get("current_price") or 0.0)
+        target = float(item.get("target_price") or 0.0)
+        reached = bool(item.get("target_reached"))
+        if curr <= 0:
+            continue
+
+        if reached:
+            if curr > avail:
+                insights.append(
+                    {
+                        "product_name": name,
+                        "status": "target_reached_over_buffer",
+                        "message": (
+                            f"{name} reached your target price of ₹{target:,.0f}, but ₹{curr:,.0f} "
+                            f"exceeds your current ₹{avail:,.0f} spendable buffer. Consider waiting "
+                            f"so you protect your ₹{savings_goal:,.0f} monthly savings commitment."
+                        ),
+                    }
+                )
+            else:
+                insights.append(
+                    {
+                        "product_name": name,
+                        "status": "target_reached_affordable",
+                        "message": (
+                            f"{name} is at ₹{curr:,.0f} (your ₹{target:,.0f} target reached) and fits "
+                            f"within your ₹{avail:,.0f} spendable buffer—run Before You Buy to confirm."
+                        ),
+                    }
+                )
+        else:
+            gap = round(max(0.0, curr - target), 2)
+            insights.append(
+                {
+                    "product_name": name,
+                    "status": "waiting",
+                    "message": (
+                        f"You are currently tracking {name} worth ₹{curr:,.0f} with a target price "
+                        f"of ₹{target:,.0f} (₹{gap:,.0f} above target). Consider waiting instead of "
+                        f"compromising your ₹{savings_goal:,.0f} monthly savings commitment."
+                    ),
+                }
+            )
+    return insights
+
+
+def generate_savings_coaching(ctx: dict, watchlist_items: list[dict] | None = None) -> dict:
     income = max(0.0, float(ctx.get("monthly_income") or 0.0))
     essential = max(0.0, float(ctx.get("essential_expenses") or 0.0))
     discretionary = max(0.0, float(ctx.get("discretionary_spent") or 0.0))
     savings_goal = max(0.0, float(ctx.get("savings_goal") or 0.0))
     recurring_total = max(0.0, float(ctx.get("recurring_total") or 0.0))
     language = str(ctx.get("preferred_language") or "English").strip()
+    active_watchlist = list(watchlist_items or [])
+    watchlist_insights = _build_watchlist_insights(active_watchlist, ctx)
 
     cat_caps = _build_category_lookup(ctx)
     has_any_data = (income > 0) or (essential > 0) or (discretionary > 0) or bool(cat_caps)
@@ -222,6 +281,7 @@ def generate_savings_coaching(ctx: dict) -> dict:
                 "personalized savings recommendations."
             ),
             "recommendations": [],
+            "watchlist_insights": watchlist_insights,
             "combined_estimated_monthly_savings": 0.0,
             "guaranteed_savings": 0.0,
             "recurring_overlap_note": (
@@ -258,6 +318,15 @@ def generate_savings_coaching(ctx: dict) -> dict:
             "savings_goal": savings_goal,
             "available_budget": float(ctx.get("available_budget") or 0.0),
             "recurring_bills_reference_only": recurring_total,
+            "watchlist_reference_only": [
+                {
+                    "product_name": it.get("product_name"),
+                    "current_price": it.get("current_price"),
+                    "target_price": it.get("target_price"),
+                    "target_reached": bool(it.get("target_reached")),
+                }
+                for it in active_watchlist[:5]
+            ],
             "category_totals": (ctx.get("category_totals") or [])[:6],
             "preferred_language": language,
             "max_recommendations": 3,
@@ -341,6 +410,7 @@ def generate_savings_coaching(ctx: dict) -> dict:
             else "Recommendations are estimated potential savings, not guaranteed."
         ),
         "recommendations": recommendations,
+        "watchlist_insights": watchlist_insights,
         "combined_estimated_monthly_savings": combined_estimated,
         "guaranteed_savings": 0.0,
         "recurring_overlap_note": overlap_note,
